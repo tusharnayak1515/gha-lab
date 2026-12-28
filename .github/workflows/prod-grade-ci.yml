@@ -19,7 +19,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Setup Node
-        uses: actions/checkout@v7
+        uses: actions/setup-node@v4
         with:
           node-version: ${{ vars.NODE_VERSION2 }}
       - name: Determine artifact name
