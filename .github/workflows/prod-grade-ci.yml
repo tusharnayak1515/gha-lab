@@ -3,6 +3,12 @@ name: CI - PROD Grade
 on:
   workflow_dispatch:
 
+permissions: 
+  contents: write
+  packages: write
+  attestations: write
+  id-token: write
+
 jobs:
   build:
     name: Build
@@ -12,6 +18,56 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Greet
+      - name: Setup Node
+        uses: actions/checkout@v7
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+      - name: Determine artifact name
+        id: determine-artifact-name
+        working-directory: ./node-ts-app
         shell: bash
-        run: echo "Hello World"
+        run: |
+          APP_NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          ARTIFACT_NAME="${APP_NAME}-${VERSION}"
+          echo "app-name=$APP_NAME" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "artifact-name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+      - name: Install Dependencies
+        shell: bash
+        working-directory: ./node-ts-app
+        run: npm ${{ vars.NODE_INSTALL_COMMAND2 || 'ci' }}
+      - name: Build App
+        shell: bash
+        working-directory: ./node-ts-app
+        run: npm run ${{ vars.NODE_BUILD_COMMAND2 || 'build' }}
+      - name: Test App
+        shell: bash
+        working-directory: ./node-ts-app
+        run: npm run ${{ vars.NPM_TEST_COMMAND2 || 'test' }}
+      - name: Publish Package
+        id: publish-package
+        shell: bash
+        working-directory: ./node-ts-app/dist
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          PACKAGE_TARBALL=$(npm pack --silent)
+          PACKAGE_DIGEST=$(sha256sum "$PACKAGE_TARBALL" | awk '{print $1}')
+          echo "artifact-digest=$PACKAGE_DIGEST" >> "$GITHUB_OUTPUT"
+          echo "package-tarball=$PACKAGE_TARBALL" >> "$GITHUB_OUTPUT"
+          npm publish "$PACKAGE_TARBALL"
+      - name: Create release
+        id: create-release
+        shell: bash
+        working-directory: ./node-ts-app/dist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PACKAGE_TARBALL: ${{ steps.publish-package.outputs.package-tarball }}
+        run: gh release create "$GITHUB_REF_NAME" "$PACKAGE_TARBALL" --generate-notes
+      
+    outputs:
+      app-name: ${{ steps.determine-artifact-name.outputs.app-name }}
+      version: ${{ steps.determine-artifact-name.outputs.version }}
+      artifact-name: ${{ steps.determine-artifact-name.outputs.artifact-name }}
+      artifact-digest: ${{ steps.publish-package.outputs.artifact-digest }}
