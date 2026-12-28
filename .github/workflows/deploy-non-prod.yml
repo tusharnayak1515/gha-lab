@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   packages: read
+  attestations: read
 
 jobs:
   validate:
@@ -82,8 +83,11 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "*.tgz" \
             --dir ./download
-      - name: Flatten package archive
+      - name: Verify package provenance
+        id: verify-package
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
           PACKAGE_TARBALLS=(./download/*.tgz)
@@ -92,8 +96,15 @@ jobs:
             exit 1
           fi
 
+          gh attestation verify "${PACKAGE_TARBALLS[0]}" --repo "$GITHUB_REPOSITORY"
+          echo "path=${PACKAGE_TARBALLS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Flatten package archive
+        shell: bash
+        env:
+          PACKAGE_TARBALL: ${{ steps.verify-package.outputs.path }}
+        run: |
           mkdir -p ./dist
-          tar -xzf "${PACKAGE_TARBALLS[0]}" --strip-components=1 -C ./dist
+          tar -xzf "$PACKAGE_TARBALL" --strip-components=1 -C ./dist
       - name: Deploy App
         id: deploy
         shell: bash
@@ -128,8 +139,11 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "*.tgz" \
             --dir ./download
-      - name: Flatten package archive
+      - name: Verify package provenance
+        id: verify-package
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           shopt -s nullglob
           PACKAGE_TARBALLS=(./download/*.tgz)
@@ -138,8 +152,15 @@ jobs:
             exit 1
           fi
 
+          gh attestation verify "${PACKAGE_TARBALLS[0]}" --repo "$GITHUB_REPOSITORY"
+          echo "path=${PACKAGE_TARBALLS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Flatten package archive
+        shell: bash
+        env:
+          PACKAGE_TARBALL: ${{ steps.verify-package.outputs.path }}
+        run: |
           mkdir -p ./dist
-          tar -xzf "${PACKAGE_TARBALLS[0]}" --strip-components=1 -C ./dist
+          tar -xzf "$PACKAGE_TARBALL" --strip-components=1 -C ./dist
       - name: Deploy App
         id: deploy
         shell: bash
