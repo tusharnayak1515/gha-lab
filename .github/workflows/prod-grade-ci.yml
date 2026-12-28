@@ -95,16 +95,16 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           PACKAGE_TARBALL=$(npm pack --pack-destination dist)
-          PACKAGE_TARBALL_PATH="./dist/$PACKAGE_TARBALL"
+          PACKAGE_TARBALL_PATH="dist/$PACKAGE_TARBALL"
           PACKAGE_DIGEST=$(sha256sum "$PACKAGE_TARBALL_PATH" | awk '{print $1}')
           echo "artifact-digest=$PACKAGE_DIGEST" >> "$GITHUB_OUTPUT"
           echo "package-tarball=$PACKAGE_TARBALL_PATH" >> "$GITHUB_OUTPUT"
-          npm publish "$PACKAGE_TARBALL_PATH"
+          npm publish "./$PACKAGE_TARBALL_PATH"
       - name: Attest published package
         if: steps.validate-version.outputs.skip-publish != 'true'
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: ./node-ts-app/${{ steps.publish-package.outputs.package-tarball }}
+          subject-path: node-ts-app/${{ steps.publish-package.outputs.package-tarball }}
       - name: Create release
         id: create-release
         if: steps.validate-version.outputs.skip-publish != 'true'
