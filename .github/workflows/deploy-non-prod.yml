@@ -1,0 +1,241 @@
+name: Deploy - Non-Prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        description: "Artifact version - 1.0.0"
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+          registry-url: https://npm.pkg.github.com
+          scope: '@tusharnayak1515'
+      - name: Validate package
+        id: validate-version
+        shell: bash
+        env:
+          PACKAGE_NAME: '@tusharnayak1515/node-ts-app'
+          VERSION: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if PACKAGE_LOOKUP=$(npm view "$PACKAGE_NAME@$VERSION" version --registry=https://npm.pkg.github.com 2>&1); then
+            echo "Package with version: $VERSION exists. Proceeding with deployment!"
+            echo "package_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$PACKAGE_LOOKUP" == *E404* ]]; then
+            echo "Package version $VERSION was not found."
+            echo "package_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$PACKAGE_LOOKUP" >&2
+            exit 1
+          fi
+
+          if RELEASE_LOOKUP=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq .tag_name 2>&1); then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$RELEASE_LOOKUP" == *"HTTP 404"* ]]; then
+            echo "Release version $VERSION was not found."
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$RELEASE_LOOKUP" >&2
+            exit 1
+          fi
+    outputs:
+      package_exists: ${{ steps.validate-version.outputs.package_exists }}
+      release_exists: ${{ steps.validate-version.outputs.release_exists }}
+  deploy-dev:
+    name: Deploy-DEV
+    needs: [validate]
+    if: ${{ needs.validate.result == 'success' && !cancelled() && needs.validate.outputs.package_exists == 'true' && needs.validate.outputs.release_exists == 'true' }}
+    runs-on: ubuntu-latest
+    environment: DEV
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+          registry-url: 'https://github.com'
+          scope: '@tusharnayak1515'
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p ./download
+          gh release download "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.tgz" \
+            --dir ./download
+      - name: Flatten package archive
+        shell: bash
+        run: |
+          shopt -s nullglob
+          PACKAGE_TARBALLS=(./download/*.tgz)
+          if [[ ${#PACKAGE_TARBALLS[@]} -ne 1 ]]; then
+            echo "Expected exactly one package tarball, found ${#PACKAGE_TARBALLS[@]}." >&2
+            exit 1
+          fi
+
+          mkdir -p ./dist
+          tar -xzf "${PACKAGE_TARBALLS[0]}" --strip-components=1 -C ./dist
+      - name: Deploy App
+        id: deploy
+        shell: bash
+        run: |
+          echo "Starting app deployment in DEV..."
+
+          sleep 5s
+
+          echo "Deployment in DEV is completed!"
+  deploy-qa:
+    name: Deploy-QA
+    needs: [validate, deploy-dev]
+    if: ${{ success() && !cancelled() && needs.validate.outputs.package_exists == 'true' && needs.validate.outputs.release_exists == 'true' }}
+    runs-on: ubuntu-latest
+    environment: QA
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+          registry-url: 'https://github.com'
+          scope: '@tusharnayak1515'
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p ./download
+          gh release download "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.tgz" \
+            --dir ./download
+      - name: Flatten package archive
+        shell: bash
+        run: |
+          shopt -s nullglob
+          PACKAGE_TARBALLS=(./download/*.tgz)
+          if [[ ${#PACKAGE_TARBALLS[@]} -ne 1 ]]; then
+            echo "Expected exactly one package tarball, found ${#PACKAGE_TARBALLS[@]}." >&2
+            exit 1
+          fi
+
+          mkdir -p ./dist
+          tar -xzf "${PACKAGE_TARBALLS[0]}" --strip-components=1 -C ./dist
+      - name: Deploy App
+        id: deploy
+        shell: bash
+        run: |
+          echo "Starting app deployment in QA..."
+
+          sleep 5s
+
+          echo "Deployment in QA is completed!"
+
+  conclude:
+    name: Conclude Deployment
+    needs: [validate, deploy-dev, deploy-qa]
+    if: ${{ always() && !cancelled() && needs.validate.result == 'success' && needs.validate.outputs.package_exists == 'true' && needs.validate.outputs.release_exists == 'true' && needs.deploy-dev.result == 'success' && needs.deploy-qa.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Download package release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p ./download
+          gh release download "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.tgz" \
+            --dir ./download
+      - name: Verify package tarball
+        id: package
+        shell: bash
+        run: |
+          shopt -s nullglob
+          PACKAGE_TARBALLS=(./download/*.tgz)
+          if [[ ${#PACKAGE_TARBALLS[@]} -ne 1 ]]; then
+            echo "Expected exactly one package tarball, found ${#PACKAGE_TARBALLS[@]}." >&2
+            exit 1
+          fi
+
+          echo "path=${PACKAGE_TARBALLS[0]}" >> "$GITHUB_OUTPUT"
+      - name: Create PROD readiness certificate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          PACKAGE_TARBALL: ${{ steps.package.outputs.path }}
+        run: |
+          PACKAGE_JSON=$(tar -xOzf "$PACKAGE_TARBALL" package/package.json)
+          APP_NAME=$(jq -er '.name | select(type == "string" and length > 0)' <<< "$PACKAGE_JSON")
+          PACKAGE_VERSION=$(jq -er '.version | select(type == "string" and length > 0)' <<< "$PACKAGE_JSON")
+          if [[ "$PACKAGE_VERSION" != "$VERSION" ]]; then
+            echo "Package version $PACKAGE_VERSION does not match requested version $VERSION." >&2
+            exit 1
+          fi
+
+          PACKAGE_DIGEST=$(sha256sum "$PACKAGE_TARBALL" | awk '{print $1}')
+          COMMIT=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${VERSION}" --jq .sha)
+          ISSUED_AT=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+
+          jq -n \
+            --arg appName "$APP_NAME" \
+            --arg version "$PACKAGE_VERSION" \
+            --arg digest "$PACKAGE_DIGEST" \
+            --arg commit "$COMMIT" \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg releaseTag "$VERSION" \
+            --arg issuedAt "$ISSUED_AT" \
+            --arg workflow "$GITHUB_WORKFLOW" \
+            --arg runId "$GITHUB_RUN_ID" \
+            --arg runAttempt "$GITHUB_RUN_ATTEMPT" \
+            '{
+              "schema-version": "1.0",
+              "certificate-type": "prod-readiness",
+              "app-name": $appName,
+              "version": $version,
+              "digest": ("sha256:" + $digest),
+              "commit": $commit,
+              "repository": $repository,
+              "release-tag": $releaseTag,
+              "environments": ["DEV", "QA"],
+              "deployments": {"DEV": "success", "QA": "success"},
+              "issued-at": $issuedAt,
+              "workflow": {
+                "name": $workflow,
+                "run-id": $runId,
+                "run-attempt": $runAttempt
+              }
+            }' > prod-certificate.json
+
+          jq . prod-certificate.json
+      - name: Attach certificate to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: gh release upload "$VERSION" ./prod-certificate.json --repo "$GITHUB_REPOSITORY" --clobber
+        
