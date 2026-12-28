@@ -35,20 +35,60 @@ jobs:
           echo "app-name=$APP_NAME" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "artifact-name=$ARTIFACT_NAME" >> "$GITHUB_OUTPUT"
+      - name: Check if version exists
+        id: validate-version
+        shell: bash
+        env:
+          PACKAGE_NAME: ${{ steps.determine-artifact-name.outputs.app-name }}
+          VERSION: ${{ steps.determine-artifact-name.outputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if PACKAGE_LOOKUP=$(npm view "$PACKAGE_NAME@$VERSION" version --registry=https://npm.pkg.github.com 2>&1); then
+            PACKAGE_EXISTS=true
+          elif [[ "$PACKAGE_LOOKUP" == *E404* ]]; then
+            PACKAGE_EXISTS=false
+          else
+            printf '%s\n' "$PACKAGE_LOOKUP" >&2
+            exit 1
+          fi
+
+          if RELEASE_LOOKUP=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq .tag_name 2>&1); then
+            RELEASE_EXISTS=true
+          elif [[ "$RELEASE_LOOKUP" == *"HTTP 404"* ]]; then
+            RELEASE_EXISTS=false
+          else
+            printf '%s\n' "$RELEASE_LOOKUP" >&2
+            exit 1
+          fi
+
+          echo "package-exists=$PACKAGE_EXISTS" >> "$GITHUB_OUTPUT"
+          echo "release-exists=$RELEASE_EXISTS" >> "$GITHUB_OUTPUT"
+
+          if [[ "$PACKAGE_EXISTS" == true || "$RELEASE_EXISTS" == true ]]; then
+            echo "skip-publish=true" >> "$GITHUB_OUTPUT"
+            echo "Version $VERSION already exists for the package or release; skipping publish and release."
+          else
+            echo "skip-publish=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install Dependencies
+        if: steps.validate-version.outputs.skip-publish != 'true'
         shell: bash
         working-directory: ./node-ts-app
         run: npm ${{ vars.NODE_INSTALL_COMMAND2 || 'ci' }}
       - name: Build App
+        if: steps.validate-version.outputs.skip-publish != 'true'
         shell: bash
         working-directory: ./node-ts-app
         run: npm run ${{ vars.NODE_BUILD_COMMAND2 || 'build' }}
       - name: Test App
+        if: steps.validate-version.outputs.skip-publish != 'true'
         shell: bash
         working-directory: ./node-ts-app
         run: npm run ${{ vars.NPM_TEST_COMMAND2 || 'test' }}
       - name: Publish Package
         id: publish-package
+        if: steps.validate-version.outputs.skip-publish != 'true'
         shell: bash
         working-directory: ./node-ts-app
         env:
@@ -62,12 +102,14 @@ jobs:
           npm publish "$PACKAGE_TARBALL_PATH"
       - name: Create release
         id: create-release
+        if: steps.validate-version.outputs.skip-publish != 'true'
         shell: bash
         working-directory: ./node-ts-app
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.determine-artifact-name.outputs.version }}
           PACKAGE_TARBALL: ${{ steps.publish-package.outputs.package-tarball }}
-        run: gh release create "$GITHUB_REF_NAME" "$PACKAGE_TARBALL" --generate-notes
+        run: gh release create "$VERSION" "$PACKAGE_TARBALL" --generate-notes
       
     outputs:
       app-name: ${{ steps.determine-artifact-name.outputs.app-name }}
