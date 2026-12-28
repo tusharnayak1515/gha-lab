@@ -48,15 +48,16 @@ jobs:
       - name: Publish Package
         id: publish-package
         shell: bash
-        working-directory: ./node-ts-app/dist
+        working-directory: ./node-ts-app
         env:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          PACKAGE_TARBALL=$(npm pack --silent)
-          PACKAGE_DIGEST=$(sha256sum "$PACKAGE_TARBALL" | awk '{print $1}')
+          PACKAGE_TARBALL=$(npm pack --pack-destination dist)
+          PACKAGE_TARBALL_PATH="dist/$PACKAGE_TARBALL"
+          PACKAGE_DIGEST=$(sha256sum "$PACKAGE_TARBALL_PATH" | awk '{print $1}')
           echo "artifact-digest=$PACKAGE_DIGEST" >> "$GITHUB_OUTPUT"
           echo "package-tarball=$PACKAGE_TARBALL" >> "$GITHUB_OUTPUT"
-          npm publish "$PACKAGE_TARBALL"
+          npm publish "$PACKAGE_TARBALL_PATH"
       - name: Create release
         id: create-release
         shell: bash
