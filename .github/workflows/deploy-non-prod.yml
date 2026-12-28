@@ -1,0 +1,23 @@
+name: Deploy - Non-Prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        description: "Artifact version - 1.0.0"
+        required: true
+
+jobs:
+  deploy:
+    name: Deploy
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        environment: [DEV,QA]
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      
