@@ -61,7 +61,7 @@ jobs:
       - name: Create release
         id: create-release
         shell: bash
-        working-directory: ./node-ts-app/dist
+        working-directory: ./node-ts-app
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PACKAGE_TARBALL: ${{ steps.publish-package.outputs.package-tarball }}
