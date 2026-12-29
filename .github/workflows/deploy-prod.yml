@@ -13,6 +13,8 @@ permissions:
   packages: read
   attestations: read
 
+run-name: CD - PROD - ${{ inputs.version }}
+
 jobs:
   validate:
     name: Validate
