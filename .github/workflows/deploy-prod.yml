@@ -1,0 +1,121 @@
+name: CD - PROD
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        description: Artifact Version
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+  attestations: read
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+          registry-url: https://npm.pkg.github.com
+          scope: '@tusharnayak1515'
+      - name: Validate package
+        id: validate-version
+        shell: bash
+        env:
+          PACKAGE_NAME: '@tusharnayak1515/node-ts-app'
+          VERSION: ${{ inputs.version }}
+          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if PACKAGE_LOOKUP=$(npm view "$PACKAGE_NAME@$VERSION" version --registry=https://npm.pkg.github.com 2>&1); then
+            echo "Package with version: $VERSION exists. Proceeding with deployment!"
+            echo "package_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$PACKAGE_LOOKUP" == *E404* ]]; then
+            echo "Package version $VERSION was not found."
+            echo "package_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$PACKAGE_LOOKUP" >&2
+            exit 1
+          fi
+
+          if RELEASE_LOOKUP=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${VERSION}" --jq .tag_name 2>&1); then
+            echo "release_exists=true" >> "$GITHUB_OUTPUT"
+          elif [[ "$RELEASE_LOOKUP" == *"HTTP 404"* ]]; then
+            echo "Release version $VERSION was not found."
+            echo "release_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$RELEASE_LOOKUP" >&2
+            exit 1
+          fi
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p ./download
+          gh release download "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "prod-certificate.json" \
+            --dir ./download
+      - name: Verify package provenance
+        id: verify-package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          CERT_TARBALLS=(./download/prod-certificate.json)
+          if [[ ${#CERT_TARBALLS[@]} -ne 1 ]]; then
+            echo "Expected exactly one certificate tarball, found ${#CERT_TARBALLS[@]}." >&2
+            echo "cert_exists=false" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+          gh attestation verify "${CERT_TARBALLS[0]}" --repo "$GITHUB_REPOSITORY"
+          echo "cert_exists=true" >> "$GITHUB_OUTPUT"
+          echo "path=${CERT_TARBALLS[0]}" >> "$GITHUB_OUTPUT"
+    outputs:
+      package_exists: ${{ steps.validate-version.outputs.package_exists }}
+      release_exists: ${{ steps.validate-version.outputs.release_exists }}
+
+  deploy-prod:
+    name: Deploy
+    needs: [validate]
+    if: ${{ !cancelled() && needs.validate.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ vars.NODE_VERSION2 }}
+          registry-url: 'https://github.com'
+          scope: '@tusharnayak1515'
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p ./download
+          gh release download "$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "*.tgz" \
+            --dir ./download
+      - name: Deploy App
+        id: deploy
+        shell: bash
+        run: |
+          echo "Starting app deployment in DEV..."
+
+          sleep 5s
+
+          echo "Deployment in DEV is completed!"
