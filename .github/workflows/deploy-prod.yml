@@ -1,0 +1,17 @@
+name: CD - PROD
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        type: string
+        description: Artifact Version
+        required: true
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
