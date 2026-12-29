@@ -92,6 +92,7 @@ jobs:
     needs: [validate]
     if: ${{ !cancelled() && needs.validate.result == 'success' }}
     runs-on: ubuntu-latest
+    environment: PROD
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
