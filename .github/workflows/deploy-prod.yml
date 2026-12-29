@@ -9,7 +9,6 @@ on:
         required: true
 
 permissions:
-  actions: write
   contents: read
   packages: read
   attestations: read
@@ -123,6 +122,6 @@ jobs:
           echo "Deployment in DEV is completed!"
       - name: Update last production version
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PAT }}
           VERSION: ${{ inputs.version }}
         run: gh variable set LAST_PROD_VERSION --body "$VERSION" --repo "$GITHUB_REPOSITORY"
